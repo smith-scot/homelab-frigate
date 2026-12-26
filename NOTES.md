@@ -140,3 +140,24 @@ Plan: steps 1 (deploy setup + guard) and 2 (add read-only `stats` subcommand). H
 - Still open: switch GS316EPP - turn off PoE + Green Ethernet/EEE on pve01's port; if the link fails again, consider a USB 3 NIC. UPS: confirm battery outlets + self-test.
 - 2026-12-04 User got Anthropic 'API key expiring soon' email. Tested current ANTHROPIC_API_KEY in ~/ai-admin/.env with a free models.retrieve call: 401 invalid x-api-key (req_011Chhafn4mY7teU377Toqcc) -> key already dead/expired; assistant.py cannot call Claude. Waiting on user to create a new key and put it into .env themselves.
 - 2026-12-04 New Anthropic API key put into ~/ai-admin/.env by user (one ANTHROPIC_API_KEY line, no quotes/spaces). Verified with free models.retrieve('claude-sonnet-5-5'): OK. Old key: user to delete in Console.
+
+## 2026-12-21 — Jellyfin: Fire TV fast-forward restarts some videos (diagnosis, read-only)
+- Client: "Jellyfin for Android TV" 0.20.2, user "play", direct play (no transcode in logs).
+- Videos that jump back to the start are fragmented MP4s (ftyp, moov, then many moof/mdat pairs, no sidx index), typical of yt-dlp/HLS downloads. Files that seek fine have one moov + one mdat.
+- The player can't seek in a fragmented MP4 that has no index, so it restarts at 0. Log pattern: a second PlaybackInfo request right after starting, then a stop at a few seconds in.
+- Fix (not applied): lossless remux, `ffmpeg -i in.mp4 -c copy -movflags +faststart out.mp4`. Library-wide count of fragmented files was started in the background (/tmp/count.py on LXC 100).
+- Scan result: 56 of 2089 MP4s are fragmented, all in movie-section/x. No ffmpeg on the LXC 100 host; the jellyfin container has /usr/lib/jellyfin-ffmpeg/ffmpeg.
+- 2026-12-21: user approved fix. Test remux OK (1 file). Batch of remaining 55 running on LXC 100: bash /tmp/remux.sh /tmp/rest.txt -> /tmp/remux.log. Originals moved to /mnt/data/media/_remux-backup-20261221 (outside all libraries). Same filenames, so Jellyfin items/watch state keep.
+- Batch result: 55/55 OK, 0 failed (+1 test = 56). Backup folder 21G, 56 files.
+- Recheck found 4 NEW fragmented files (downloaded 15:31-16:27 during the run). Remux of those 4: /tmp/frag2.txt -> /tmp/remux2.log.
+- Root cause of the fragmented files: ytdlp container (/opt/gluetun/ytdlp, run-downloads.sh, config.txt). Some sources serve fMP4 HLS. yt-dlp's native HLS downloader joins the fragments as they are, and FixupM3u8 only fixes MPEG-TS, so fragmented MP4s land in /downloads = movie-section/x. Proposed fix (NOT applied, needs user OK): add `--downloader m3u8:ffmpeg` to config.txt.
+- 4 new files: 4/4 OK, no temp files left. Total fixed 60; backups in _remux-backup-20261221 (60 files).
+- User: "check the files once a day and fix as needed". Installed a daily job on LXC 100, user aiadmin-docker: crontab 05:30 runs ~/bin/fix-fragmented-mp4.sh (+ ~/lib/list_fragmented.py), log ~/fix-fragmented.log.
+  - Scans movie-section/x and skips files changed in the last 2 h. Waits up to 3 h if /tmp/ytdlp-download.lock is held, and skips the day if jellyfin is down. Same remux + checks as the manual fix (length, streams, no moof).
+  - Originals -> /mnt/data/media/_remux-backup/YYYYMMDD/. Dated folders are deleted after 14 days. Today's manual backup /mnt/data/media/_remux-backup-20261221 is separate and not auto-pruned.
+  - Test run 18:14: found 0 to fix (correct), scan took ~3.5 min.
+  - Undo: crontab -e on LXC 100 as aiadmin-docker and delete the line.
+
+## 2026-12-26 — Laptop access: add ~/Downloads (user chose option 3)
+- User asked to let the claude-screenshots forced command also list/get files in ~/Downloads (warned it may hold sensitive files; user chose it anyway). Waiting on the current script text (`cat ~/.local/bin/claude-screenshots`) to write the edited version. User installs it on the laptop.
+- New script ~/ai-admin/deploy/laptop-screenshots/claude-screenshots (sha256 842b9a45...): keeps list/get for Screenshots, adds list-dl / get-dl <file> for ~/Downloads; rejects names with / or leading dot and symlinks. Tested locally with a fake HOME. Served from http://192.168.100.224:8099 for 1 h (timeout). Install on laptop: backup to claude-screenshots.bak-20261226, download, check sha256, chmod 755. Undo: restore the .bak.
